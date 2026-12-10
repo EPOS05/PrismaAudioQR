@@ -38,12 +38,13 @@ De bestanden in `piper/` komen uit `node_modules/@diffusionstudio/piper-wasm/bui
 
 ## Licentie
 
-Dit project valt onder de [GNU GPL v3.0](LICENSE).
+Dit project valt onder de [GNU GPL v3.0](LICENSE), omdat de uitspraak-software (eSpeak NG, in `piper/`)
+onder de GPL valt. De stem in `stem/` is "pim" (medium, nl_NL) van [Piper voices](https://huggingface.co/rhasspy/piper-voices/tree/main/nl), getraind op CC0-data (zie `stem/MODEL_CARD`).
 
 ## Gebruikte onderdelen
 
-- [Piper](https://github.com/rhasspy/piper) (MIT): neurale tekst-naar-spraak. De stem in `stem/` heeft een
-  eigen licentie, zie `stem/MODEL_CARD`.
+- [Piper](https://github.com/rhasspy/piper) (MIT): neurale tekst-naar-spraak.
 - [piper-wasm](https://github.com/diffusionstudio/piper-wasm) 1.0.0 (MIT) met eSpeak NG (GPL) voor de uitspraak.
 - [ONNX Runtime Web](https://github.com/microsoft/onnxruntime) 1.18.0 (MIT).
+  `piper.js` bevat onnxruntime-web en piper-wasm.
 - [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) 1.4.4 (MIT): QR-codes maken, via cdnjs geladen.

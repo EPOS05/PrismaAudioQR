@@ -48,7 +48,6 @@
   <h1>Luister</h1>
   <p id="fout" class="warn hidden">Deze QR-code kan niet worden gelezen. Maak een nieuw kaartje.</p>
   <div id="speler" class="speler"></div>
-  <p class="tip">Geen geluid? Zet het volume omhoog en controleer of je telefoon niet op stil staat.</p>
 </section>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
@@ -177,16 +176,17 @@
     try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch (e) {}
     try {
       if (!stilteEl) {
-        const sr = 8000, len = sr / 2;
+        const sr = 22050, len = sr * 2;      // 1 seconde stilte, 16-bit mono
         const buf = new ArrayBuffer(44 + len), v = new DataView(buf);
         const tekst = (o, t) => { for (let k = 0; k < t.length; k++) v.setUint8(o + k, t.charCodeAt(k)); };
         tekst(0, "RIFF"); v.setUint32(4, 36 + len, true); tekst(8, "WAVE"); tekst(12, "fmt ");
         v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
-        v.setUint32(24, sr, true); v.setUint32(28, sr, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true);
+        v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
         tekst(36, "data"); v.setUint32(40, len, true);
-        new Uint8Array(buf, 44).fill(128);
         stilteEl = new Audio(URL.createObjectURL(new Blob([buf], { type: "audio/wav" })));
         stilteEl.loop = true;
+        stilteEl.setAttribute("playsinline", "");
+        stilteEl.setAttribute("x-webkit-airplay", "deny");
       }
       const p = stilteEl.play();
       if (p && p.catch) p.catch(() => {});

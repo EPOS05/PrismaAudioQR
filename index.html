@@ -41,8 +41,6 @@
   .speler .fase.actief { background: #0b5fff; border-color: #0b5fff; color: #fff; }
   .speler .fase.actief .ic { color: #fff; }
   .speler[data-toestand=laden] .fase, .speler[data-toestand=fout] .fase { opacity: .45; cursor: default; }
-  .speler .volume { display: flex; align-items: center; justify-content: center; gap: .5rem; margin: .4rem 0 0; color: #4a5561; font-size: 1.05rem; }
-  .speler .volume .ic { font-size: 1.8rem; }
   .luister-fout { display: flex; gap: .8rem; align-items: center; background: #fff3cd; color: #664d03; padding: 1rem; border-radius: 16px; font-size: 1.1rem; }
   .luister-fout .ic { width: 2.5rem; height: 2.5rem; flex: none; }
   #acties .speler { max-width: 420px; }
@@ -191,6 +189,7 @@
 
   function bouwZinnen(v, a) {
     return [
+      "De vraag wordt nu afgespeeld.",
       v,
       "Zet nu het fragment op pauze en beantwoord de vraag.",
       "Als je het antwoord hebt, kun je het fragment verder afspelen.",
@@ -204,8 +203,8 @@
      afgespeeld via een <audio>-element. Zo'n element klinkt ook als de telefoon op stil staat
      (de ingebouwde browserspraak doet dat op iPhone niet). Lukt dat niet, dan valt de pagina terug
      op de browserspraak. */
-  const FASE_START_ZIN = [0, 1, 3];            // vraag | pauzeer | antwoord
-  const faseVanZin = i => (i >= 3 ? 2 : i >= 1 ? 1 : 0);
+  const FASE_START_ZIN = [0, 2, 4];            // vraag | pauzeer | antwoord
+  const faseVanZin = i => (i >= 4 ? 2 : i >= 2 ? 1 : 0);
 
   // Instellingen voor de natuurlijke stem (Piper). Zet het stemmodel in de map "stem" met deze namen.
   const PIPER_MODEL = "stem/stem.onnx";
@@ -256,7 +255,7 @@
     const bps = f.rate * f.ch * f.bits / 8;
     const blok = f.ch * f.bits / 8;
     const stilte = s => { const a = new Uint8Array(Math.round(s * f.rate) * blok); if (f.bits === 8) a.fill(128); return a; };
-    const pauzes = [0.9, 0.4, 1.3, 0.5, 0.4];
+    const pauzes = [0.6, 0.9, 0.4, 1.3, 0.5, 0.4];
     const delen = [];
     const zinStart = [];
     let bytes = 0;
@@ -395,9 +394,8 @@
     pause: '<path d="M6 5h4v14H6zM14 5h4v14h-4z"/>',
     replay: '<path d="M12 5V1L7 6l5 5V7c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6H4c0 4.42 3.58 8 8 8s8-3.58 8-8-3.58-8-8-8z"/>',
     vraag: '<path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 17h-2v-2h2v2zm2.07-7.75l-.9.92C13.45 12.9 13 13.5 13 15h-2v-.5c0-1.1.45-2.1 1.17-2.83l1.24-1.26c.37-.36.59-.86.59-1.41 0-1.1-.9-2-2-2s-2 .9-2 2H8c0-2.21 1.79-4 4-4s4 1.79 4 4c0 .88-.36 1.68-.93 2.25z"/>',
-    pauzeer: '<path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 14H9V8h2v8zm4 0h-2V8h2v8z"/>',
+    pauzeer: '<path d="M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zm0 2v12h16V6H4zm4.5 2.5h2.5v7H8.5v-7zm4.5 0h2.5v7H13v-7z"/>',
     antwoord: '<path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/>',
-    volume: '<path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/>',
     fout: '<path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/>'
   };
   const svg = (k, kl) => `<svg class="ic ${kl || ""}" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">${IC[k]}</svg>`;
@@ -411,8 +409,7 @@
           const [k, t] = s.split("|");
           return `<button class="fase" type="button" aria-label="${t}">${svg(k)}<span>${t}</span></button>`;
         }).join("") +
-      '</div>' +
-      `<p class="volume">${svg("volume")}<span>Volume omhoog?</span></p>`;
+      '</div>';
     const hoofd = box.querySelector(".hoofd");
     const balk = box.querySelector(".balk div");
     const kaarten = [...box.querySelectorAll(".fase")];
@@ -434,7 +431,7 @@
         spelen: [svg("pause"), "Pauze"],
         pauze:  [svg("play"), "Verder"],
         klaar:  [svg("replay"), "Opnieuw"],
-        fout:   [svg("fout"), "Geen geluid. Tik om opnieuw te proberen"]
+        fout:   [svg("replay"), "Geen geluid. Tik om opnieuw te proberen"]
       }[toestand];
       hoofd.innerHTML = inhoud[0] + `<span class="tekst">${inhoud[1]}</span>`;
       hoofd.setAttribute("aria-label", inhoud[1]);

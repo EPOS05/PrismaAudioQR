@@ -43,7 +43,6 @@
   .speler[data-toestand=laden] .fase, .speler[data-toestand=fout] .fase { opacity: .45; cursor: default; }
   .luister-fout { display: flex; gap: .8rem; align-items: center; background: #fff3cd; color: #664d03; padding: 1rem; border-radius: 16px; font-size: 1.1rem; }
   .luister-fout .ic { width: 2.5rem; height: 2.5rem; flex: none; }
-  #acties .speler { max-width: 420px; }
   @media (prefers-reduced-motion: reduce) { .speler .spin { animation-duration: 3s; } .speler .hoofd, .speler .balk div { transition: none; } }
 </style>
 </head>
@@ -64,8 +63,7 @@
   <div id="qr"></div>
   <div id="acties" class="hidden">
     <button id="download">&#11015; Download PNG</button>
-    <h3>Test</h3>
-    <div id="testspeler" class="speler"></div>
+    <button id="test">&#9654; Test de code</button>
   </div>
 </section>
 
@@ -552,8 +550,6 @@
   } else {
     // Maak-modus
     if (location.protocol === "file:") document.getElementById("warn").classList.remove("hidden");
-    let stopTest = null;
-
     document.getElementById("maak").onclick = () => {
       const v = document.getElementById("vraag").value.trim();
       const a = document.getElementById("antwoord").value.trim();
@@ -572,8 +568,9 @@
 
       document.getElementById("qr").innerHTML = svg;
       document.getElementById("acties").classList.remove("hidden");
-      if (stopTest) stopTest();
-      stopTest = bouwSpeler(document.getElementById("testspeler"), bouwZinnen(v, a));
+      // Testknop: opent precies het adres dat in de QR-code staat, alsof je hem gescand hebt
+      const testUrl = segmenten.map(seg => seg[0]).join("");
+      document.getElementById("test").onclick = () => window.open(testUrl, "_blank");
       const naam = v.toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 40).replace(/^_|_$/g, "") || "qr";
       document.getElementById("download").onclick = () => downloadPng(svg, naam);
     };

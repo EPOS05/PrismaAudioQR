@@ -14,7 +14,10 @@
   #qr svg { max-width: 100%; height: auto; border: 1px solid #ddd; }
   .hidden { display: none; }
   .warn { background: #fff3cd; color: #664d03; padding: .6rem; margin-top: 1rem; }
-  #big { font-size: 2rem; padding: 1.5rem 2rem; width: 100%; margin: 0; }
+  .speler button { font-size: 1.4rem; padding: 1rem 1.4rem; margin: .5rem .5rem 0 0; }
+  .speler .hoofd { width: 100%; font-size: 2rem; padding: 1.5rem; margin-right: 0; }
+  .status { color: #555; min-height: 1.5em; }
+  .tip { color: #666; font-size: .9rem; }
 </style>
 </head>
 <body>
@@ -35,16 +38,17 @@
   </div>
   <div id="qr"></div>
   <div id="acties" class="hidden">
-    <button id="test">&#9654; Test: speel af</button>
     <button id="download">&#11015; Download PNG</button>
+    <h3>Test</h3>
+    <div id="testspeler" class="speler"></div>
   </div>
 </section>
 
 <!-- SPREEK-MODUS: met ?v=...&a=... in de link -->
 <section id="speaker" class="hidden">
   <h1>Luister</h1>
-  <button id="big">&#9654; Afspelen</button>
-  <p id="tekst"></p>
+  <div id="speler" class="speler"></div>
+  <p class="tip">Geen geluid? Zet je telefoon niet op stil en zet het volume omhoog.</p>
 </section>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
@@ -53,17 +57,62 @@
   const vraag = params.get("v");
   const antwoord = params.get("a");
 
-  function bouwZin(v, a) {
-    return v + ", zet nu het fragment op pauze en beantwoord de vraag. " +
-           "Als je het antwoord hebt kun je het fragment verder afspelen. " +
-           "... Het antwoord op de vraag is: " + a;
+  function bouwZinnen(v, a) {
+    return [
+      v,
+      "Zet nu het fragment op pauze en beantwoord de vraag.",
+      "Als je het antwoord hebt, kun je het fragment verder afspelen.",
+      "Het antwoord op de vraag is:",
+      a
+    ];
   }
 
-  function spreek(zin) {
-    speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(zin);
-    u.lang = "nl-NL";
-    speechSynthesis.speak(u);
+  // Speler met afspelen / pauze / verder / opnieuw. Leest zin voor zin voor,
+  // omdat pauzeren van lange spraak op iPhone onbetrouwbaar is.
+  function bouwSpeler(box, zinnen) {
+    box.innerHTML = '<button class="hoofd"></button><button class="opnieuw">&#8634; Opnieuw</button><p class="status"></p>';
+    const hoofd = box.querySelector(".hoofd");
+    const opnieuw = box.querySelector(".opnieuw");
+    const status = box.querySelector(".status");
+    let i = 0, token = 0, toestand = "stil"; // stil | spelen | pauze | klaar
+
+    function toon() {
+      hoofd.textContent = toestand === "spelen" ? "\u23F8 Pauze" : toestand === "pauze" ? "\u25B6 Verder" : "\u25B6 Afspelen";
+      status.textContent = toestand === "spelen" ? "Aan het afspelen\u2026" :
+                           toestand === "pauze" ? "Gepauzeerd" : toestand === "klaar" ? "Klaar" : "";
+    }
+    function kiesStem(u) {
+      const nl = speechSynthesis.getVoices().filter(v => v.lang.toLowerCase().replace("_", "-").startsWith("nl"));
+      if (nl.length) u.voice = nl.find(v => v.lang.toLowerCase().replace("_", "-") === "nl-nl") || nl[0];
+    }
+    function volgende(t) {
+      if (t !== token) return;
+      if (i >= zinnen.length) { toestand = "klaar"; i = 0; toon(); return; }
+      const u = new SpeechSynthesisUtterance(zinnen[i]);
+      u.lang = "nl-NL";
+      kiesStem(u);
+      u.onend = () => { if (t === token) { i++; volgende(t); } };
+      u.onerror = () => { if (t === token) { toestand = "pauze"; toon(); } };
+      speechSynthesis.speak(u);
+    }
+    function start(vanaf) {
+      token++;
+      const t = token;
+      const moetStoppen = speechSynthesis.speaking || speechSynthesis.pending;
+      if (moetStoppen) speechSynthesis.cancel();
+      i = vanaf;
+      toestand = "spelen";
+      toon();
+      if (moetStoppen) setTimeout(() => volgende(t), 150); else volgende(t);
+    }
+    hoofd.onclick = () => {
+      if (toestand === "spelen") { token++; speechSynthesis.cancel(); toestand = "pauze"; toon(); }
+      else if (toestand === "pauze") start(i);
+      else start(0);
+    };
+    opnieuw.onclick = () => start(0);
+    toon();
+    return () => { token++; speechSynthesis.cancel(); };
   }
 
   /* ---------- QR tekenen in eigen stijl ---------- */
@@ -147,15 +196,14 @@
   /* ---------- modi ---------- */
 
   if (vraag !== null && antwoord !== null) {
-    // Spreek-modus (na scannen)
+    // Spreek-modus (na scannen): de tekst wordt niet getoond
     document.getElementById("maker").classList.add("hidden");
     document.getElementById("speaker").classList.remove("hidden");
-    const zin = bouwZin(vraag, antwoord);
-    document.getElementById("tekst").textContent = zin;
-    document.getElementById("big").onclick = () => spreek(zin);
+    bouwSpeler(document.getElementById("speler"), bouwZinnen(vraag, antwoord));
   } else {
     // Maak-modus
     if (location.protocol === "file:") document.getElementById("warn").classList.remove("hidden");
+    let stopTest = null;
 
     document.getElementById("maak").onclick = () => {
       const v = document.getElementById("vraag").value.trim();
@@ -169,7 +217,8 @@
 
       document.getElementById("qr").innerHTML = svg;
       document.getElementById("acties").classList.remove("hidden");
-      document.getElementById("test").onclick = () => spreek(bouwZin(v, a));
+      if (stopTest) stopTest();
+      stopTest = bouwSpeler(document.getElementById("testspeler"), bouwZinnen(v, a));
       const naam = v.toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 40).replace(/^_|_$/g, "") || "qr";
       document.getElementById("download").onclick = () => downloadPng(svg, naam);
     };

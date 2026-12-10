@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>QR vraagspel</title>
+<title>Prisma Audio QR</title>
 <style>
   body { font-family: system-ui, sans-serif; max-width: 520px; margin: 2rem auto; padding: 0 1rem; }
   label { display: block; margin-top: 1rem; font-weight: bold; }
@@ -11,7 +11,8 @@
   input[type=color] { width: 3rem; height: 2rem; padding: 0; border: 1px solid #888; }
   button { margin: 1rem .5rem 0 0; padding: .8rem 1.2rem; font-size: 1.1rem; cursor: pointer; }
   #qr { margin-top: 1.5rem; }
-  #qr svg { max-width: 100%; height: auto; border: 1px solid #ddd; }
+  #qr svg { width: 100%; max-width: 360px; height: auto; border: 1px solid #ddd; }
+  select { padding: .5rem; font-size: 1rem; }
   .hidden { display: none; }
   .warn { background: #fff3cd; color: #664d03; padding: .6rem; margin-top: 1rem; }
   .speler button { font-size: 1.4rem; padding: 1rem 1.4rem; margin: .5rem .5rem 0 0; }
@@ -24,13 +25,11 @@
 
 <!-- MAAK-MODUS: zonder ?v=...&a=... in de link -->
 <section id="maker">
-  <h1>QR-code maken</h1>
+  <h1>Prisma Audio QR</h1>
   <label for="vraag">Wat is de vraag?</label>
   <input type="text" id="vraag" autocomplete="off">
   <label for="antwoord">Wat is het antwoord?</label>
   <input type="text" id="antwoord" autocomplete="off">
-  <label for="kleur">Kleur van de QR-code</label>
-  <input type="color" id="kleur" value="#000000">
   <div><button id="maak">QR-code maken</button></div>
   <div id="warn" class="warn hidden">
     Let op: deze pagina draait nu vanaf je eigen computer. De QR-code werkt pas op andere
@@ -47,15 +46,119 @@
 <!-- SPREEK-MODUS: met ?v=...&a=... in de link -->
 <section id="speaker" class="hidden">
   <h1>Luister</h1>
+  <p id="fout" class="warn hidden">Deze QR-code kan niet worden gelezen. Maak een nieuw kaartje.</p>
   <div id="speler" class="speler"></div>
-  <p class="tip">Geen geluid? Zet je telefoon niet op stil en zet het volume omhoog.</p>
+  <p class="tip">Geen geluid? Zet het volume omhoog en controleer of je telefoon niet op stil staat.</p>
 </section>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
 <script>
-  const params = new URLSearchParams(location.search);
-  const vraag = params.get("v");
-  const antwoord = params.get("a");
+  /* ---------- Compressie: Nederlandse Huffman-code + 43 URL-veilige tekens ----------
+     LET OP: pas de tabel hieronder NIET meer aan nadat er kaartjes zijn afgedrukt,
+     anders kunnen oude QR-codes niet meer gelezen worden. */
+  const PZ = (() => {
+    const ALFA = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ$*+-./:";   // 43 tekens, allemaal toegestaan in QR-alfanumeriek-modus
+    // [teken, gewicht]; gewicht ~ hoe vaak het voorkomt in Nederlandse zinnen (per 1000)
+    const TABEL = [
+      [" ",160],["e",160],["n",84],["a",63],["t",57],["i",55],["r",54],["o",51],["d",50],["s",31],["l",30],["g",29],
+      ["v",24],["h",20],["k",19],["m",18],["u",17],["b",13],["p",13],["w",13],["j",13],["z",12],["c",10],["f",7],
+      ["x",1],["y",1],["q",0.5],
+      ["?",8],[".",6],[",",6],["'",2],["-",3],["!",1],[":",1],[";",0.5],["(",0.5],[")",0.5],['"',1],["/",0.3],["%",0.3],["&",0.3],
+      ["0",4],["1",4],["2",4],["3",4],["4",4],["5",4],["6",4],["7",4],["8",4],["9",4],
+      ["é",1],["ë",1],["ï",1],["ö",0.5],["ü",0.5],["è",0.3],["ê",0.2],["ä",0.2],["ô",0.2],["ç",0.2],["á",0.2],["à",0.2],["í",0.1],["ó",0.1],["ú",0.1],
+      ["\u0001SEP",10],["\u0001END",10],["\u0001ESC",0.5]
+    ];
+    const SEP = "\u0001SEP", END = "\u0001END", ESC = "\u0001ESC";
+
+    // Huffman-code opbouwen; volledig deterministisch (zelfde resultaat in elke browser)
+    const codes = new Map(), boom = {};
+    (function bouw() {
+      let knopen = TABEL.map(([sym, w], id) => ({ id, w, sym }));
+      let volgId = knopen.length;
+      while (knopen.length > 1) {
+        knopen.sort((x, y) => x.w - y.w || x.id - y.id);
+        const [l, r] = knopen.splice(0, 2);
+        knopen.push({ id: volgId++, w: l.w + r.w, l, r });
+      }
+      (function loop(k, pad) {
+        if (k.sym !== undefined) { codes.set(k.sym, pad || "0"); return; }
+        loop(k.l, pad + "0"); loop(k.r, pad + "1");
+      })(knopen[0], "");
+      boom.root = knopen[0];
+    })();
+
+    const tekenBits = ch => {
+      if (codes.has(ch)) return codes.get(ch);
+      let uit = codes.get(ESC);
+      uit += ch.charCodeAt(0).toString(2).padStart(16, "0");
+      return uit;
+    };
+
+    function codeer(vraag, antwoord) {
+      const norm = t => t.replace(/\s+/g, " ").trim().toLowerCase();
+      let bits = "";
+      for (const ch of norm(vraag).normalize("NFC")) for (const u of ch.length > 1 ? [ch[0], ch[1]] : [ch]) bits += tekenBits(u);
+      bits += codes.get(SEP);
+      for (const ch of norm(antwoord).normalize("NFC")) for (const u of ch.length > 1 ? [ch[0], ch[1]] : [ch]) bits += tekenBits(u);
+      bits += codes.get(END);
+      // bits -> base-43: 16 bits = 3 tekens, rest 5 bits = 1 teken, 10 bits = 2 tekens
+      let uit = "", i = 0;
+      const groep = (n, lengte) => {
+        const waarde = parseInt(bits.slice(i, i + n).padEnd(n, "0"), 2);
+        i += n;
+        let s = "", w = waarde;
+        for (let k = 0; k < lengte; k++) { s = ALFA[w % 43] + s; w = Math.floor(w / 43); }
+        return s;
+      };
+      while (bits.length - i >= 16) uit += groep(16, 3);
+      const rest = bits.length - i;
+      if (rest > 10) uit += groep(16, 3);      // 11-15 bits -> 3 tekens (aangevuld met nullen)
+      else if (rest > 5) uit += groep(10, 2);  // 6-10 bits -> 2 tekens
+      else if (rest > 0) uit += groep(5, 1);   // 1-5 bits -> 1 teken
+      return uit;
+    }
+
+    function decodeer(s) {
+      s = s.toUpperCase();
+      for (const c of s) if (!ALFA.includes(c)) throw new Error("ongeldig teken");
+      let bits = "";
+      const waarde = (deel) => deel.split("").reduce((a, c) => a * 43 + ALFA.indexOf(c), 0);
+      let i = 0;
+      while (s.length - i >= 3) { bits += waarde(s.slice(i, i + 3)).toString(2).padStart(16, "0"); i += 3; }
+      const rest = s.length - i;
+      if (rest === 2) bits += waarde(s.slice(i)).toString(2).padStart(10, "0");
+      else if (rest === 1) bits += waarde(s.slice(i)).toString(2).padStart(5, "0");
+      // Huffman lezen
+      let delen = [""], huidig = 0, k = boom.root, p = 0;
+      while (p < bits.length) {
+        k = boom.root;
+        while (k.sym === undefined) { if (p >= bits.length) throw new Error("onvolledig"); k = bits[p++] === "0" ? k.l : k.r; }
+        if (k.sym === END) return delen;
+        if (k.sym === SEP) { delen.push(""); continue; }
+        if (k.sym === ESC) { delen[delen.length - 1] += String.fromCharCode(parseInt(bits.slice(p, p + 16), 2)); p += 16; continue; }
+        delen[delen.length - 1] += k.sym;
+      }
+      throw new Error("geen einde");
+    }
+    return { codeer, decodeer, codes };
+  })();
+
+  // Wat staat er in de link? (nieuw: gecomprimeerd, oud: ?v=...&a=...)
+  let vraag = null, antwoord = null, leesFout = false;
+  const zoek = location.search.slice(1);
+  if (zoek) {
+    if (/^v=/.test(zoek)) {
+      const params = new URLSearchParams(location.search);
+      vraag = params.get("v");
+      antwoord = params.get("a");
+    } else {
+      try {
+        const delen = PZ.decodeer(zoek);
+        if (delen.length !== 2) throw new Error("onvolledig");
+        [vraag, antwoord] = delen;
+      } catch (e) { leesFout = true; }
+    }
+  }
 
   function bouwZinnen(v, a) {
     return [
@@ -65,6 +168,33 @@
       "Het antwoord op de vraag is:",
       a
     ];
+  }
+
+  // Probeert het geluid ook te laten horen als de telefoon op stil staat (vooral iPhone):
+  // de pagina meldt zich als "afspelen van media" met een onhoorbaar geluidje.
+  let stilteEl = null;
+  function houdGeluidAan() {
+    try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch (e) {}
+    try {
+      if (!stilteEl) {
+        const sr = 8000, len = sr / 2;
+        const buf = new ArrayBuffer(44 + len), v = new DataView(buf);
+        const tekst = (o, t) => { for (let k = 0; k < t.length; k++) v.setUint8(o + k, t.charCodeAt(k)); };
+        tekst(0, "RIFF"); v.setUint32(4, 36 + len, true); tekst(8, "WAVE"); tekst(12, "fmt ");
+        v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+        v.setUint32(24, sr, true); v.setUint32(28, sr, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true);
+        tekst(36, "data"); v.setUint32(40, len, true);
+        new Uint8Array(buf, 44).fill(128);
+        stilteEl = new Audio(URL.createObjectURL(new Blob([buf], { type: "audio/wav" })));
+        stilteEl.loop = true;
+      }
+      const p = stilteEl.play();
+      if (p && p.catch) p.catch(() => {});
+    } catch (e) {}
+  }
+  function laatGeluidLos() {
+    try { if (stilteEl) stilteEl.pause(); } catch (e) {}
+    try { if (navigator.audioSession) navigator.audioSession.type = "auto"; } catch (e) {}
   }
 
   // Kiest de best klinkende Nederlandse stem die het apparaat heeft
@@ -102,7 +232,7 @@
     }
     function volgende(t) {
       if (t !== token) return;
-      if (i >= zinnen.length) { toestand = "klaar"; i = 0; offset = 0; pos = 0; toon(); return; }
+      if (i >= zinnen.length) { toestand = "klaar"; i = 0; offset = 0; pos = 0; laatGeluidLos(); toon(); return; }
       const basis = offset;
       const tekst = zinnen[i].slice(basis);
       if (!tekst.trim()) { i++; offset = 0; pos = 0; volgende(t); return; }
@@ -120,6 +250,7 @@
     function start(zin, teken) {
       token++;
       const t = token;
+      houdGeluidAan();
       const moetStoppen = speechSynthesis.speaking || speechSynthesis.pending;
       if (moetStoppen) speechSynthesis.cancel();
       i = zin; offset = teken; pos = teken;
@@ -132,6 +263,7 @@
         token++;
         offset = pos;            // onthoud waar we waren
         speechSynthesis.cancel();
+        laatGeluidLos();
         toestand = "pauze";
         toon();
       } else if (toestand === "pauze") start(i, offset);
@@ -139,7 +271,7 @@
     };
     opnieuw.onclick = () => start(0, 0);
     toon();
-    return () => { token++; speechSynthesis.cancel(); };
+    return () => { token++; speechSynthesis.cancel(); laatGeluidLos(); };
   }
 
   /* ---------- QR tekenen in eigen stijl ---------- */
@@ -159,18 +291,36 @@
       `<path d="M82.6 16.3A40 40 0 0 1 82.6 67.7"/></g>`;
   }
 
-  function maakSvg(url, kleur) {
-    const qr = qrcode(0, "H");          // hoog foutherstel, nodig door het icoon in het midden
-    qr.addData(url);
+  // Het icoon wordt automatisch zo groot mogelijk gemaakt zonder dat de QR-code onleesbaar wordt:
+  // maximaal MAX_WEG van de QR-code wordt vrijgemaakt (foutherstel H vangt dat op).
+  const MAX_WEG = 0.10;
+  const ICOON_HOOGTE = 84 / 88;
+
+  function icoonGebied(n, icoon) {
+    const iw = icoon * n, ih = iw * ICOON_HOOGTE, pad = 0.7;
+    const l = n / 2 - iw / 2 - pad, rr = n / 2 + iw / 2 + pad;
+    const t = n / 2 - ih / 2 - pad, bb = n / 2 + ih / 2 + pad;
+    // een module wordt weggelaten zodra hij het icoonvlak (met marge) raakt
+    const inLogo = (r, c) => c + 1 > l && c < rr && r + 1 > t && r < bb;
+    let weg = 0;
+    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (inLogo(r, c)) weg++;
+    return { iw, ih, inLogo, deel: weg / (n * n) };
+  }
+
+  function maakSvg(segmenten) {
+    const kleur = "#000000";
+    const qr = qrcode(0, "H");
+    for (const [data, modus] of segmenten) qr.addData(data, modus);
     qr.make();
     const n = qr.getModuleCount();
+
+    let icoon = 0.40;
+    let g = icoonGebied(n, icoon);
+    while (g.deel > MAX_WEG && icoon > 0.12) { icoon -= 0.005; g = icoonGebied(n, icoon); }
+    const { iw, ih, inLogo } = g;
+
     const rand = 2;
     const totaal = n + 2 * rand;
-
-    // vrijgehouden vlak voor het luidspreker-icoon
-    const cw = Math.ceil(n * 0.26), ch = Math.ceil(n * 0.24);
-    const x0 = (n - cw) / 2, y0 = (n - ch) / 2;
-    const inLogo = (r, c) => c + 0.5 >= x0 && c + 0.5 <= x0 + cw && r + 0.5 >= y0 && r + 0.5 <= y0 + ch;
     const inZoeker = (r, c) => (r < 8 && c < 8) || (r < 8 && c >= n - 8) || (r >= n - 8 && c < 8);
     const donker = (r, c) => !inZoeker(r, c) && !inLogo(r, c) && qr.isDark(r, c);
 
@@ -194,12 +344,12 @@
     const zoekers = zoeker(0, 0) + zoeker(n - 7, 0) + zoeker(0, n - 7);
 
     // icoon in het midden
-    const iw = cw * 0.9, schaal = iw / 88, ih = 84 * schaal;
-    const icoon = `<g transform="translate(${n / 2 - iw / 2} ${n / 2 - ih / 2}) scale(${schaal})">${luidspreker(kleur)}</g>`;
+    const schaal = iw / 88;
+    const icoonSvg = `<g transform="translate(${n / 2 - iw / 2} ${n / 2 - ih / 2}) scale(${schaal})">${luidspreker(kleur)}</g>`;
 
-    return `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="600" viewBox="0 0 ${totaal} ${totaal}">` +
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="600" viewBox="0 0 ${totaal} ${totaal}" data-n="${n}">` +
       `<rect width="${totaal}" height="${totaal}" fill="#fff"/>` +
-      `<g transform="translate(${rand} ${rand})"><g fill="${kleur}">${blokjes}${zoekers}</g>${icoon}</g></svg>`;
+      `<g transform="translate(${rand} ${rand})"><g fill="${kleur}">${blokjes}${zoekers}</g>${icoonSvg}</g></svg>`;
   }
 
   function downloadPng(svg, naam) {
@@ -222,11 +372,16 @@
 
   /* ---------- modi ---------- */
 
-  if (vraag !== null && antwoord !== null) {
+  if (leesFout || (vraag !== null && antwoord !== null)) {
     // Spreek-modus (na scannen): de tekst wordt niet getoond
     document.getElementById("maker").classList.add("hidden");
     document.getElementById("speaker").classList.remove("hidden");
-    bouwSpeler(document.getElementById("speler"), bouwZinnen(vraag, antwoord));
+    if (leesFout) {
+      document.getElementById("fout").classList.remove("hidden");
+      document.getElementById("speler").classList.add("hidden");
+    } else {
+      bouwSpeler(document.getElementById("speler"), bouwZinnen(vraag, antwoord));
+    }
   } else {
     // Maak-modus
     if (location.protocol === "file:") document.getElementById("warn").classList.remove("hidden");
@@ -235,12 +390,18 @@
     document.getElementById("maak").onclick = () => {
       const v = document.getElementById("vraag").value.trim();
       const a = document.getElementById("antwoord").value.trim();
-      const kleur = document.getElementById("kleur").value;
       if (!v || !a) { alert("Vul allebei de velden in."); return; }
 
       const basis = location.href.split(/[?#]/)[0];
-      const url = basis + "?v=" + encodeURIComponent(v) + "&a=" + encodeURIComponent(a);
-      const svg = maakSvg(url, kleur);
+      const payload = PZ.codeer(v, a);
+      // Adres in stukjes: schema + domein mogen hoofdletters hebben (kost minder ruimte in de QR-code),
+      // het pad niet (dat is hoofdlettergevoelig).
+      const m = basis.match(/^(https?:\/\/[^\/]+)(\/.*)?$/i);
+      const hoofd = m ? m[1].toUpperCase() : "";
+      const segmenten = (m && /^[0-9A-Z $%*+\-.\/:]+$/.test(hoofd))
+        ? [[hoofd, "Alphanumeric"], [(m[2] || "/") + "?", "Byte"], [payload, "Alphanumeric"]]
+        : [[basis + "?", "Byte"], [payload, "Alphanumeric"]];
+      const svg = maakSvg(segmenten);
 
       document.getElementById("qr").innerHTML = svg;
       document.getElementById("acties").classList.remove("hidden");

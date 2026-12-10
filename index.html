@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QR vraagspel</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 520px; margin: 2rem auto; padding: 0 1rem; }
+  label { display: block; margin-top: 1rem; font-weight: bold; }
+  input[type=text] { width: 100%; padding: .6rem; font-size: 1rem; box-sizing: border-box; }
+  input[type=color] { width: 3rem; height: 2rem; padding: 0; border: 1px solid #888; }
+  button { margin: 1rem .5rem 0 0; padding: .8rem 1.2rem; font-size: 1.1rem; cursor: pointer; }
+  #qr { margin-top: 1.5rem; }
+  #qr svg { max-width: 100%; height: auto; border: 1px solid #ddd; }
+  .hidden { display: none; }
+  .warn { background: #fff3cd; color: #664d03; padding: .6rem; margin-top: 1rem; }
+  #big { font-size: 2rem; padding: 1.5rem 2rem; width: 100%; margin: 0; }
+</style>
+</head>
+<body>
+
+<!-- MAAK-MODUS: zonder ?v=...&a=... in de link -->
+<section id="maker">
+  <h1>QR-code maken</h1>
+  <label for="vraag">Wat is de vraag?</label>
+  <input type="text" id="vraag" autocomplete="off">
+  <label for="antwoord">Wat is het antwoord?</label>
+  <input type="text" id="antwoord" autocomplete="off">
+  <label for="kleur">Kleur van de QR-code</label>
+  <input type="color" id="kleur" value="#000000">
+  <div><button id="maak">QR-code maken</button></div>
+  <div id="warn" class="warn hidden">
+    Let op: deze pagina draait nu vanaf je eigen computer. De QR-code werkt pas op andere
+    telefoons als de pagina online staat (bijv. GitHub Pages).
+  </div>
+  <div id="qr"></div>
+  <div id="acties" class="hidden">
+    <button id="test">&#9654; Test: speel af</button>
+    <button id="download">&#11015; Download PNG</button>
+  </div>
+</section>
+
+<!-- SPREEK-MODUS: met ?v=...&a=... in de link -->
+<section id="speaker" class="hidden">
+  <h1>Luister</h1>
+  <button id="big">&#9654; Afspelen</button>
+  <p id="tekst"></p>
+</section>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
+<script>
+  const params = new URLSearchParams(location.search);
+  const vraag = params.get("v");
+  const antwoord = params.get("a");
+
+  function bouwZin(v, a) {
+    return v + ", zet nu het fragment op pauze en beantwoord de vraag. " +
+           "Als je het antwoord hebt kun je het fragment verder afspelen. " +
+           "... Het antwoord op de vraag is: " + a;
+  }
+
+  function spreek(zin) {
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(zin);
+    u.lang = "nl-NL";
+    speechSynthesis.speak(u);
+  }
+
+  /* ---------- QR tekenen in eigen stijl ---------- */
+
+  function afgerond(x, y, w, h, r) {
+    return `M${x + r} ${y}H${x + w - r}A${r} ${r} 0 0 1 ${x + w} ${y + r}V${y + h - r}` +
+           `A${r} ${r} 0 0 1 ${x + w - r} ${y + h}H${x + r}A${r} ${r} 0 0 1 ${x} ${y + h - r}` +
+           `V${y + r}A${r} ${r} 0 0 1 ${x + r} ${y}Z`;
+  }
+
+  function luidspreker(kleur) {
+    // viewBox 0 0 88 84
+    return `<path d="M2 32Q2 28 6 28H24L50 6Q56 1 56 8V76Q56 83 50 78L24 56H6Q2 56 2 52Z" fill="${kleur}"/>` +
+      `<g fill="none" stroke="${kleur}" stroke-width="5" stroke-linecap="round">` +
+      `<path d="M64.3 31.7A16 16 0 0 1 64.3 52.3"/>` +
+      `<path d="M73.4 24A28 28 0 0 1 73.4 60"/>` +
+      `<path d="M82.6 16.3A40 40 0 0 1 82.6 67.7"/></g>`;
+  }
+
+  function maakSvg(url, kleur) {
+    const qr = qrcode(0, "H");          // hoog foutherstel, nodig door het icoon in het midden
+    qr.addData(url);
+    qr.make();
+    const n = qr.getModuleCount();
+    const rand = 2;
+    const totaal = n + 2 * rand;
+
+    // vrijgehouden vlak voor het luidspreker-icoon
+    const cw = Math.ceil(n * 0.26), ch = Math.ceil(n * 0.24);
+    const x0 = (n - cw) / 2, y0 = (n - ch) / 2;
+    const inLogo = (r, c) => c + 0.5 >= x0 && c + 0.5 <= x0 + cw && r + 0.5 >= y0 && r + 0.5 <= y0 + ch;
+    const inZoeker = (r, c) => (r < 8 && c < 8) || (r < 8 && c >= n - 8) || (r >= n - 8 && c < 8);
+    const donker = (r, c) => !inZoeker(r, c) && !inLogo(r, c) && qr.isDark(r, c);
+
+    // datamodules: horizontale "pilletjes"
+    let blokjes = "";
+    for (let r = 0; r < n; r++) {
+      let c = 0;
+      while (c < n) {
+        if (donker(r, c)) {
+          let start = c;
+          while (c < n && donker(r, c)) c++;
+          const len = c - start;
+          blokjes += `<rect x="${start + 0.06}" y="${r + 0.06}" width="${len - 0.12}" height="0.88" rx="0.44"/>`;
+        } else c++;
+      }
+    }
+
+    // drie afgeronde zoekvierkanten
+    const zoeker = (x, y) =>
+      `<path fill-rule="evenodd" d="${afgerond(x, y, 7, 7, 2.2)}${afgerond(x + 1, y + 1, 5, 5, 1.3)}${afgerond(x + 2, y + 2, 3, 3, 0.9)}"/>`;
+    const zoekers = zoeker(0, 0) + zoeker(n - 7, 0) + zoeker(0, n - 7);
+
+    // icoon in het midden
+    const iw = cw * 0.9, schaal = iw / 88, ih = 84 * schaal;
+    const icoon = `<g transform="translate(${n / 2 - iw / 2} ${n / 2 - ih / 2}) scale(${schaal})">${luidspreker(kleur)}</g>`;
+
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="600" viewBox="0 0 ${totaal} ${totaal}">` +
+      `<rect width="${totaal}" height="${totaal}" fill="#fff"/>` +
+      `<g transform="translate(${rand} ${rand})"><g fill="${kleur}">${blokjes}${zoekers}</g>${icoon}</g></svg>`;
+  }
+
+  function downloadPng(svg, naam) {
+    const img = new Image();
+    const blobUrl = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
+    img.onload = () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 1200;
+      canvas.getContext("2d").drawImage(img, 0, 0, 1200, 1200);
+      canvas.toBlob(b => {
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(b);
+        a.download = naam + ".png";
+        a.click();
+      });
+      URL.revokeObjectURL(blobUrl);
+    };
+    img.src = blobUrl;
+  }
+
+  /* ---------- modi ---------- */
+
+  if (vraag !== null && antwoord !== null) {
+    // Spreek-modus (na scannen)
+    document.getElementById("maker").classList.add("hidden");
+    document.getElementById("speaker").classList.remove("hidden");
+    const zin = bouwZin(vraag, antwoord);
+    document.getElementById("tekst").textContent = zin;
+    document.getElementById("big").onclick = () => spreek(zin);
+  } else {
+    // Maak-modus
+    if (location.protocol === "file:") document.getElementById("warn").classList.remove("hidden");
+
+    document.getElementById("maak").onclick = () => {
+      const v = document.getElementById("vraag").value.trim();
+      const a = document.getElementById("antwoord").value.trim();
+      const kleur = document.getElementById("kleur").value;
+      if (!v || !a) { alert("Vul allebei de velden in."); return; }
+
+      const basis = location.href.split(/[?#]/)[0];
+      const url = basis + "?v=" + encodeURIComponent(v) + "&a=" + encodeURIComponent(a);
+      const svg = maakSvg(url, kleur);
+
+      document.getElementById("qr").innerHTML = svg;
+      document.getElementById("acties").classList.remove("hidden");
+      document.getElementById("test").onclick = () => spreek(bouwZin(v, a));
+      const naam = v.toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 40).replace(/^_|_$/g, "") || "qr";
+      document.getElementById("download").onclick = () => downloadPng(svg, naam);
+    };
+  }
+</script>
+</body>
+</html>

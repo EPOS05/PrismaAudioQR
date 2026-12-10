@@ -207,17 +207,22 @@
   const FASE_START_ZIN = [0, 1, 3];            // vraag | pauzeer | antwoord
   const faseVanZin = i => (i >= 3 ? 2 : i >= 1 ? 1 : 0);
 
-  let spraakLaden = null;
-  function laadSpraak() {
-    if (!spraakLaden) spraakLaden = new Promise((ok, fout) => {
-      if (window.PZSpraak) return ok();
+  // Instellingen voor de natuurlijke stem (Piper). Zet het stemmodel in de map "stem" met deze namen.
+  const PIPER_MODEL = "stem/stem.onnx";
+  const PIPER_JSON = "stem/stem.onnx.json";
+  const WACHT_OP_PIPER_MS = 25000;             // duurt het langer, dan begint de pagina met de eSpeak-stem
+
+  const scriptBelofte = {};
+  function laadScript(src, klaar) {
+    if (!scriptBelofte[src]) scriptBelofte[src] = new Promise((ok, fout) => {
+      if (klaar()) return ok();
       const s = document.createElement("script");
-      s.src = "spraak.js?v=1";
-      s.onload = () => (window.PZSpraak ? ok() : fout(new Error("leeg")));
-      s.onerror = () => fout(new Error("spraak.js niet geladen"));
+      s.src = src;
+      s.onload = () => (klaar() ? ok() : fout(new Error(src + " leeg")));
+      s.onerror = () => fout(new Error(src + " niet geladen"));
       document.head.appendChild(s);
     });
-    return spraakLaden;
+    return scriptBelofte[src];
   }
 
   function meldMedia() {
@@ -244,8 +249,9 @@
   }
 
   // Alle zinnen achter elkaar in één geluidsbestand, met rustpauzes ertussen.
-  function maakGeluid(zinnen) {
-    const stuk = zinnen.map(z => leesWav(window.PZSpraak.maak(z)));
+  async function maakGeluid(zinnen, maker) {
+    const stuk = [];
+    for (const z of zinnen) stuk.push(leesWav(await maker(z)));
     const f = stuk[0];
     const bps = f.rate * f.ch * f.bits / 8;
     const blok = f.ch * f.bits / 8;
@@ -271,10 +277,11 @@
   }
 
   // Motor 1: eigen spraak als <audio>-element (werkt ook op stil)
-  function audioEngine(zinnen, zet) {
+  function audioEngine(info, zet0) {
+    let uit = false;
+    const zet = t => { if (!uit) zet0(t); };
     const audio = new Audio();
     audio.preload = "auto";
-    const info = maakGeluid(zinnen);
     const ready = new Promise(ok => {
       let klaar = false;
       const nu = () => { if (!klaar) { klaar = true; ok(); } };
@@ -297,7 +304,7 @@
         if (p && p.catch) p.catch(() => zet("fout"));
       },
       pauze() { audio.pause(); },
-      stop() { audio.pause(); audio.removeAttribute("src"); audio.load(); URL.revokeObjectURL(info.url); },
+      stop() { uit = true; audio.pause(); audio.removeAttribute("src"); audio.load(); URL.revokeObjectURL(info.url); },
       positie() {
         const t = audio.currentTime;
         let fase = 0;
@@ -354,6 +361,34 @@
     };
   }
 
+  // Bronnen voor het geluid: Piper (natuurlijk) of eSpeak (robotstem, kleiner en sneller).
+  function piperInfo(zinnen, voortgang) {
+    return laadScript("piper.js?v=1", () => window.PZPiper)
+      .then(() => window.PZPiper.laad(PIPER_MODEL, PIPER_JSON, voortgang))
+      .then(() => maakGeluid(zinnen, t => window.PZPiper.maak(t)));
+  }
+  function espeakInfo(zinnen) {
+    return laadScript("spraak.js?v=1", () => window.PZSpraak)
+      .then(() => maakGeluid(zinnen, async t => window.PZSpraak.maak(t)));
+  }
+  // Een eerder gemaakt Piper-geluid bewaren we op de telefoon, zodat dezelfde kaart direct klaar is.
+  const cacheNaam = k => location.origin + "/__pz_audio/" + encodeURIComponent(k);
+  async function uitCache(k) {
+    try {
+      const c = await caches.open("pz-audio-v1");
+      const r = await c.match(cacheNaam(k));
+      if (!r) return null;
+      return { url: URL.createObjectURL(await r.blob()), duur: +r.headers.get("x-duur"), starts: JSON.parse(r.headers.get("x-starts")) };
+    } catch (e) { return null; }
+  }
+  async function naarCache(k, info) {
+    try {
+      const c = await caches.open("pz-audio-v1");
+      const blob = await (await fetch(info.url)).blob();
+      await c.put(cacheNaam(k), new Response(blob, { headers: { "x-duur": String(info.duur), "x-starts": JSON.stringify(info.starts) } }));
+    } catch (e) {}
+  }
+
   /* ---------- Speler: grote knop + drie plaatjes (vraag / pauze / antwoord) ---------- */
   const IC = {
     play: '<path d="M8 5v14l11-7z"/>',
@@ -382,12 +417,13 @@
     const balk = box.querySelector(".balk div");
     const kaarten = [...box.querySelectorAll(".fase")];
 
-    let toestand = "laden", engine = null, weg = false;
+    let toestand = "laden", engine = null, weg = false, ladenVoortgang = 0;
 
     function teken() {
       let fase = -1, voortgang = 0;
       if (engine && (toestand === "spelen" || toestand === "pauze")) ({ fase, voortgang } = engine.positie());
       if (toestand === "klaar") voortgang = 1;
+      if (toestand === "laden") voortgang = ladenVoortgang;
       balk.style.width = (voortgang * 100) + "%";
       kaarten.forEach((k, n) => k.classList.toggle("actief", n === fase));
     }
@@ -424,13 +460,29 @@
 
     toon();
     // Geluid vooraf klaarmaken, zodat de eerste tik meteen kan afspelen (iPhone eist dat).
-    laadSpraak()
-      .then(() => { const e = audioEngine(zinnen, zet); return e.ready.then(() => e); })
-      .catch(err => {
-        console.warn("Eigen spraak niet beschikbaar, terugval op browserspraak:", err);
-        const e = ttsEngine(zinnen, zet);
-        return e.ready.then(() => e);
-      })
+    const sleutel = zinnen.join("\u0001");
+    const naarMotor = info => { const e = audioEngine(info, zet); return e.ready.then(() => e); };
+    async function opstarten() {
+      const bewaard = await uitCache(sleutel);
+      if (bewaard) return naarMotor(bewaard);
+      const piperP = piperInfo(zinnen, v => { ladenVoortgang = v; if (toestand === "laden") teken(); });
+      piperP.then(info => naarCache(sleutel, info), () => {});
+      const wacht = new Promise(ok => setTimeout(() => ok(null), WACHT_OP_PIPER_MS));
+      const eerste = await Promise.race([piperP.catch(err => { console.warn("Piper niet beschikbaar:", err); return null; }), wacht]);
+      if (eerste) return naarMotor(eerste);
+      // Piper mislukt of te traag: begin met eSpeak. Komt Piper later toch klaar, dan wisselen we zodra de speler stil staat.
+      let e;
+      try { e = await naarMotor(await espeakInfo(zinnen)); }
+      catch (err) { console.warn("eSpeak niet beschikbaar, terugval op browserspraak:", err); e = ttsEngine(zinnen, zet); await e.ready; }
+      piperP.then(async info => {
+        if (weg || (toestand !== "stil" && toestand !== "klaar")) return;
+        const nieuw = await naarMotor(info);
+        if (weg || (toestand !== "stil" && toestand !== "klaar")) { nieuw.stop(); return; }
+        const oud = engine; engine = nieuw; if (oud) oud.stop();
+      }).catch(() => {});
+      return e;
+    }
+    opstarten()
       .then(e => { if (weg) { e.stop(); return; } engine = e; zet("stil"); })
       .catch(() => zet("fout"));
 
